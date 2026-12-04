@@ -71,7 +71,7 @@ def test_symbolic_pow_is_the_cores_inexact_exponent(dim_map):
     """x**n with symbolic n on a dimensioned base is the core's refusal."""
     x, n = Symbol("x"), Symbol("n")
     with pytest.raises(DimensionError.InexactExponent):
-        dims_of_expr(x**n, {**dim_map, "x": {"L": 1}})
+        dims_of_expr(x**n, {**dim_map, "x": {"L": 1}, "n": {}})
 
 
 def test_dims_of_div(dim_map):

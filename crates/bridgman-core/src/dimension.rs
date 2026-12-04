@@ -59,6 +59,8 @@ pub enum DimensionError {
     NotDimensionless { dimensions: Dimensions },
     #[error("only dimension one can be raised to an inexact exponent, not {dimensions}")]
     InexactExponent { dimensions: Dimensions },
+    #[error("an exponent has dimension one, not {dimensions}")]
+    DimensionedExponent { dimensions: Dimensions },
 }
 
 /// An exponent: an exact rational, or one known only inexactly (a symbol or
@@ -200,6 +202,18 @@ impl Dimensions {
         }
     }
 
+    /// The dimensions of a term used as an exponent: one, which is the only
+    /// dimensions an exponent can have, whatever the base.
+    pub fn exponent(&self) -> Result<Self, DimensionError> {
+        if self.0.is_empty() {
+            Ok(Self::one())
+        } else {
+            Err(DimensionError::DimensionedExponent {
+                dimensions: self.clone(),
+            })
+        }
+    }
+
     pub fn signature(&self) -> String {
         if self.0.is_empty() {
             return "1".into();
@@ -328,6 +342,17 @@ mod tests {
         );
         // atan2(y, x) is a transcendental of y / x.
         assert_eq!((&length / &length).transcendental(), Ok(Dimensions::one()));
+    }
+    #[test]
+    fn an_exponent_has_dimension_one() {
+        let mass = Dimensions::from_integer_powers([("M", 1)]);
+        assert_eq!(Dimensions::one().exponent(), Ok(Dimensions::one()));
+        assert_eq!(
+            mass.exponent(),
+            Err(DimensionError::DimensionedExponent {
+                dimensions: mass.clone()
+            })
+        );
     }
     #[test]
     fn only_dimension_one_survives_an_inexact_exponent() {

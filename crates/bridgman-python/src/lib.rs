@@ -286,6 +286,15 @@ fn common_dims<'py>(
     dict(py, &common)
 }
 
+/// `Dimensions::exponent`: the dimensions of a term used as an exponent.
+#[pyfunction]
+fn exponent_dims<'py>(py: Python<'py>, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+    let result = checked_dims(value)?
+        .exponent()
+        .map_err(|error| raised(py, &error))?;
+    dict(py, &result)
+}
+
 /// `Dimensions::transcendental`: the dimensions of exp, log, sin, ... of a
 /// value with these dimensions.
 #[pyfunction]
@@ -479,6 +488,7 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(pow_dims, module)?)?;
     module.add_function(wrap_pyfunction!(common_dims, module)?)?;
     module.add_function(wrap_pyfunction!(transcendental_dims, module)?)?;
+    module.add_function(wrap_pyfunction!(exponent_dims, module)?)?;
     module.add("SI_BASES", PyTuple::new(py, SI_BASES)?)?;
     module.add_function(wrap_pyfunction!(dims_equal, module)?)?;
     module.add_function(wrap_pyfunction!(dims_signature, module)?)?;

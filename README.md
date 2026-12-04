@@ -84,6 +84,13 @@ dimensionless argument and give a dimensionless result
 `atan2(y, x)` is the same rule applied to `y / x`, so `y` and `x` need equal
 dimensions.
 
+An exponent itself has dimension one whatever the base (`exponent_dims`,
+refused as `DimensionError.DimensionedExponent`), so `2^m` with `m` a mass is
+refused. Exact exponent arithmetic left unevaluated, such as `m^(2/2)`, is read
+exactly. A literal zero has no dimensions of its own: it takes those of what it
+is added to or compared with, so `F = 0` and `F = F + 0` hold for a force,
+while every operand beside the zero is still checked.
+
 Unsupported SymPy nodes, including derivatives, integrals, piecewise
 expressions, Kronecker deltas, and nested relational expressions, raise
 `UnsupportedExpressionError` rather than being silently accepted.
@@ -235,8 +242,8 @@ subclass set on it by name:
   of `CatalogError.Derivation` or `QuantityError.Derivation`, the variant that
   wraps it.
 - `DimensionError`: a dimension rule or a signature is refused
-  (`Unequal`, `NotDimensionless`, `InexactExponent`, `InvalidSignature`,
-  `InvalidPower`).
+  (`Unequal`, `NotDimensionless`, `InexactExponent`, `DimensionedExponent`,
+  `InvalidSignature`, `InvalidPower`).
 - `OperationParseError`: an operation name the core does not know.
 
 Each family lists its variants in `variants`. An exception's message is the

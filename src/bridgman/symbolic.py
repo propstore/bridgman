@@ -3,9 +3,15 @@
 This module walks sympy trees and asks the Rust core every question: the
 dimensions of a product, power, sum or transcendental (`Dimensions::raised`,
 `common`, `transcendental`), and the kind of a term (`Term::combine`, `power`,
-`absolute`, `same`, where `None` is a pure number). Each refusal is the
-core's, raised as its Rust variant. The only error of its own is
-`UnsupportedExpressionError`, for a sympy construct it cannot walk.
+`absolute`, `same`, where `None` is a pure number). An exponent's own
+dimensions go to `Dimensions::exponent`. Each refusal is the core's, raised as
+its Rust variant. The only error of its own is `UnsupportedExpressionError`,
+for a sympy construct it cannot walk.
+
+A literal zero has no dimensions of its own: it takes the dimensions of what
+it is added to or compared with, so `F = 0` and `F + 0` are a force. Every
+operand is still walked, so a zero never hides a missing binding or a refused
+operand beside it.
 """
 
 from __future__ import annotations
@@ -46,6 +52,7 @@ from bridgman.dimensions import (
     dims_equal,
     div_dims,
     mul_dims,
+    exponent_dims,
     pow_dims,
     transcendental_dims,
 )
@@ -55,6 +62,14 @@ from bridgman.kinds import CheckResult, KindRegistry
 class UnsupportedExpressionError(TypeError):
     """Raised for a sympy construct the walker cannot read, such as a
     derivative or a nested relation. It judges nothing about dimensions."""
+
+
+@dataclass(frozen=True)
+class _Zero:
+    """A literal zero, whose dimensions are those of whatever it meets."""
+
+
+_ZERO = _Zero()
 
 
 @dataclass(frozen=True)
@@ -77,8 +92,11 @@ _TRANSCENDENTAL_FUNCTIONS = {
 
 
 def _exponent(exponent) -> Fraction | None:
-    """A sympy exponent as the core reads it: an exact Fraction, or None for
-    one known only inexactly (a symbol or a float)."""
+    """A sympy exponent as the core reads it: an exact Fraction, including
+    exact arithmetic left unevaluated (`2/2`, `2 - 1`), or None for one known
+    only inexactly (a symbol or a float)."""
+    if not exponent.free_symbols:
+        exponent = exponent.doit()
     if isinstance(exponent, Rational):
         return Fraction(exponent.p, exponent.q)
     return None
@@ -90,14 +108,78 @@ def _unsupported(expr) -> UnsupportedExpressionError:
     return UnsupportedExpressionError(f"Unsupported sympy expression type: {type(expr).__name__}")
 
 
-def _common(dimensions: list[Dimensions]) -> Dimensions:
+def _common(terms: list[Dimensions | _Zero]) -> Dimensions | _Zero:
+    """The dimensions of terms added or compared; zeros take the others'."""
+    dimensions = [term for term in terms if not isinstance(term, _Zero)]
+    if not dimensions:
+        return _ZERO
     result = dimensions[0]
     for other in dimensions[1:]:
         result = common_dims(result, other)
     return result
 
 
-def dims_of_expr(expr, dim_map: dict[str, Dimensions]) -> Dimensions:
+def _instance(term: Dimensions | _Zero) -> Dimensions:
+    """A term's dimensions, a zero meeting nothing being dimension one."""
+    return {} if isinstance(term, _Zero) else term
+
+
+def _term(expr, dim_map: dict[str, Dimensions]) -> Dimensions | _Zero:
+    if isinstance(expr, Symbol):
+        name = expr.name
+        if name not in dim_map:
+            raise KeyError(name)
+        return canonicalize_dims(dim_map[name])
+
+    if isinstance(expr, (Number, NumberSymbol)):
+        return _ZERO if expr.is_zero is True else {}
+
+    if isinstance(expr, Mul):
+        terms = [_term(arg, dim_map) for arg in expr.args]
+        if any(isinstance(term, _Zero) for term in terms):
+            return _ZERO
+        result: Dimensions = {}
+        for term in terms:
+            result = mul_dims(result, _instance(term))
+        return result
+
+    if isinstance(expr, Pow):
+        base = _term(expr.args[0], dim_map)
+        exponent_dims(_instance(_term(expr.args[1], dim_map)))
+        power = _exponent(expr.args[1])
+        if isinstance(base, _Zero):
+            return _ZERO if power is not None and power > 0 else {}
+        return pow_dims(base, power)
+
+    if isinstance(expr, Add) or getattr(expr, "func", None) in {Min, Max}:
+        return _common([_term(arg, dim_map) for arg in expr.args])
+
+    if getattr(expr, "func", None) in _TRANSCENDENTAL_FUNCTIONS:
+        return transcendental_dims(_instance(_term(expr.args[0], dim_map)))
+
+    if getattr(expr, "func", None) == atan2:
+        y, x = (_term(arg, dim_map) for arg in expr.args)
+        y_dims, x_dims = _instance(x if isinstance(y, _Zero) else y), _instance(y if isinstance(x, _Zero) else x)
+        return transcendental_dims(div_dims(y_dims, x_dims))
+
+    if getattr(expr, "func", None) == Abs:
+        return _term(expr.args[0], dim_map)
+
+    raise _unsupported(expr)
+
+
+def _sides(eq: Relational, dim_map: dict[str, Dimensions]) -> tuple[Dimensions, Dimensions]:
+    """The dimensions of a relation's two sides; a zero side takes the other's."""
+    lhs = _term(eq.args[0], dim_map)
+    rhs = _term(eq.args[1], dim_map)
+    if isinstance(lhs, _Zero):
+        lhs = rhs
+    if isinstance(rhs, _Zero):
+        rhs = lhs
+    return _instance(lhs), _instance(rhs)
+
+
+def dims_of_expr(expr: object, dim_map: dict[str, Dimensions]) -> Dimensions:
     """Compute the dimensions of a sympy expression.
 
     Args:
@@ -107,47 +189,20 @@ def dims_of_expr(expr, dim_map: dict[str, Dimensions]) -> Dimensions:
     Returns:
         The resulting Dimensions dict; a root gives Fraction exponents.
 
+    A zero standing alone, with nothing to take dimensions from, is given
+    dimension one.
+
     Raises:
         KeyError: If a symbol is not found in dim_map.
         DimensionError: The core's refusal (unequal terms, a dimensioned
-            transcendental argument, an inexact exponent on a dimensioned base).
+            transcendental argument or exponent, an inexact exponent on a
+            dimensioned base).
         UnsupportedExpressionError: For a construct the walker cannot read.
     """
-    if isinstance(expr, Symbol):
-        name = expr.name
-        if name not in dim_map:
-            raise KeyError(name)
-        return canonicalize_dims(dim_map[name])
-
-    if isinstance(expr, (Number, NumberSymbol)):
-        return {}
-
-    if isinstance(expr, Mul):
-        result: Dimensions = {}
-        for arg in expr.args:
-            result = mul_dims(result, dims_of_expr(arg, dim_map))
-        return result
-
-    if isinstance(expr, Pow):
-        return pow_dims(dims_of_expr(expr.args[0], dim_map), _exponent(expr.args[1]))
-
-    if isinstance(expr, Add) or getattr(expr, "func", None) in {Min, Max}:
-        return _common([dims_of_expr(arg, dim_map) for arg in expr.args])
-
-    if getattr(expr, "func", None) in _TRANSCENDENTAL_FUNCTIONS:
-        return transcendental_dims(dims_of_expr(expr.args[0], dim_map))
-
-    if getattr(expr, "func", None) == atan2:
-        y, x = (dims_of_expr(arg, dim_map) for arg in expr.args)
-        return transcendental_dims(div_dims(y, x))
-
-    if getattr(expr, "func", None) == Abs:
-        return dims_of_expr(expr.args[0], dim_map)
-
-    raise _unsupported(expr)
+    return _instance(_term(expr, dim_map))
 
 
-def verify_expr(eq, dim_map: dict[str, Dimensions]) -> bool:
+def verify_expr(eq: object, dim_map: dict[str, Dimensions]) -> bool:
     """Verify that both sides of a sympy relation have the same dimensions.
 
     Args:
@@ -160,8 +215,7 @@ def verify_expr(eq, dim_map: dict[str, Dimensions]) -> bool:
     if not isinstance(eq, Relational):
         raise TypeError(f"Expected sympy relational expression, got {type(eq).__name__}")
 
-    lhs_dims = dims_of_expr(eq.args[0], dim_map)
-    rhs_dims = dims_of_expr(eq.args[1], dim_map)
+    lhs_dims, rhs_dims = _sides(eq, dim_map)
     return dims_equal(lhs_dims, rhs_dims)
 
 
@@ -291,14 +345,13 @@ def _refusal(exc: Exception) -> str:
     return f"{type(exc).__qualname__}: {exc}"
 
 
-def explain_expr(eq, dim_map: dict[str, Dimensions]) -> CheckResult:
+def explain_expr(eq: object, dim_map: dict[str, Dimensions]) -> CheckResult:
     """Return an inspectable dimension-only validation result."""
     if not isinstance(eq, Relational):
         raise TypeError(f"Expected sympy relational expression, got {type(eq).__name__}")
 
     try:
-        lhs_dims = dims_of_expr(eq.args[0], dim_map)
-        rhs_dims = dims_of_expr(eq.args[1], dim_map)
+        lhs_dims, rhs_dims = _sides(eq, dim_map)
     except (BridgmanError, UnsupportedExpressionError, KeyError) as exc:
         reason = _refusal(exc)
         return CheckResult(False, reason=reason, steps=(reason,))
