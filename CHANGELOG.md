@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Authored terms keep their dimensional evidence, ported from the 0.2
+  maintenance line onto the core's judgements. An exponent has dimension one
+  whatever its base: `Dimensions::exponent` (Python `exponent_dims`), refused
+  as `DimensionError.DimensionedExponent`, so `2^m` with `m` a mass is refused
+  and an unbound exponent symbol is a `KeyError` rather than assumed
+  dimensionless. Exact exponent arithmetic left unevaluated (`m^(2/2)`,
+  `(m^2)^(1/2)`) is read exactly. A literal zero takes the dimensions of what
+  it is added to or compared with (`F = 0`, `F = F + 0`), and every operand
+  beside it is still walked.
 - `Graded` implements `Display` (#11), composed from the `Dimensions` and
   `Grade` impls: `M:1,L:2,T:-2 grade 0`.
 - `derive` takes `Factor`s (#9), which borrow a kind's `Operand` or an

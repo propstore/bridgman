@@ -13,6 +13,7 @@ from bridgman._core import (
     parse_dims_signature,
     pow_dims,
     transcendental_dims,
+    exponent_dims,
 )
 
 # Dimensions map base-dimension identifiers to exact exponents. The bases are
@@ -53,4 +54,5 @@ __all__ = [
     "parse_dims_signature",
     "pow_dims",
     "transcendental_dims",
+    "exponent_dims",
 ]
